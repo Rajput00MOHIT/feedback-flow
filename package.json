@@ -1,0 +1,15 @@
+{
+  "name": "feedbackflow",
+  "version": "1.0.0",
+  "private": true,
+  "description": "FeedbackFlow — SMS Feedback & Automation Platform",
+  "scripts": {
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "build": "npm --prefix server run db:generate && npm --prefix server run build && npm --prefix client run build",
+    "start": "npm --prefix server run db:migrate && npm --prefix server run start",
+    "test": "npm --prefix server test",
+    "db:migrate": "npm --prefix server run db:migrate",
+    "db:seed": "npm --prefix server run db:seed"
+  }
+}

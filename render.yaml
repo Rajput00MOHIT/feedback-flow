@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: feedbackflow
+    runtime: node
+    plan: starter
+    buildCommand: npm --prefix server install && npm --prefix client install && npm run build
+    startCommand: npx --prefix server prisma db push --schema=server/prisma/schema.prisma && node server/dist/index.js
+    healthCheckPath: /api/health
+    disk:
+      name: feedbackflow-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        value: file:/data/feedbackflow.db
+      - key: JWT_SECRET
+        generateValue: true
+      - key: SMS_PROVIDER
+        value: sandbox
+      - key: MONDAY_WEBHOOK_SECRET
+        generateValue: true

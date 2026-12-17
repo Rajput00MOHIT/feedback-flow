@@ -1,0 +1,365 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  passwordHash String   @map("password_hash")
+  role         String   @default("SUPPORT_STAFF") // ADMIN | MANAGER | SUPPORT_STAFF
+  isActive     Boolean  @default(true) @map("is_active")
+  teamId       String?  @map("team_id")
+  team         Team?    @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  createdSurveys    Survey[]           @relation("SurveyCreator")
+  createdCampaigns  Campaign[]         @relation("CampaignCreator")
+  assignedFollowups FeedbackFollowup[] @relation("FollowupAssignee")
+  authoredFollowups FeedbackFollowup[] @relation("FollowupAuthor")
+  notifications     Notification[]
+  auditLogs         AuditLog[]
+
+  @@index([teamId])
+  @@map("users")
+}
+
+model Team {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  users    User[]
+  contacts Contact[]
+
+  @@map("teams")
+}
+
+model Contact {
+  id                 String    @id @default(cuid())
+  fullName           String    @map("full_name")
+  phoneNumber        String    @map("phone_number") // E.164 normalized
+  countryCode        String?   @map("country_code") // ISO2 e.g. US, GB, AU
+  email              String?
+  recipientType      String    @default("CUSTOMER") @map("recipient_type") // CUSTOMER | SUPPORT_EMPLOYEE | OTHER
+  recipientGroup     String?   @map("recipient_group")
+  teamId             String?   @map("team_id")
+  team               Team?     @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  externalMondayId   String?   @unique @map("external_monday_id")
+  externalReferenceId String?  @map("external_reference_id")
+  mondayBoardId      String?   @map("monday_board_id")
+  smsConsentStatus   String    @default("OPTED_IN") @map("sms_consent_status") // OPTED_IN | OPTED_OUT | PENDING
+  optOutAt           DateTime? @map("opt_out_at")
+  contactStatus      String    @default("ACTIVE") @map("contact_status") // ACTIVE | INACTIVE
+  metadataJson       String?   @map("metadata_json")
+  lastSurveySentAt   DateTime? @map("last_survey_sent_at")
+  lastResponseAt     DateTime? @map("last_response_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  campaignRecipients CampaignRecipient[]
+  smsMessages        SmsMessage[]
+  surveyResponses    SurveyResponse[]
+  smsSessions        SmsSurveySession[]
+
+  @@unique([phoneNumber])
+  @@index([recipientType, recipientGroup])
+  @@index([smsConsentStatus, contactStatus])
+  @@map("contacts")
+}
+
+model Integration {
+  id              String    @id @default(cuid())
+  provider        String    // MONDAY | TWILIO | VONAGE | PLIVO
+  name            String
+  status          String    @default("DISCONNECTED") // CONNECTED | DISCONNECTED | ERROR
+  configJson      String    @map("config_json") // non-secret config: boardId, fieldMapping, autoSyncInterval, etc.
+  credentialsHint String?   @map("credentials_hint") // masked hint e.g. "...4a9f"
+  lastSyncAt      DateTime? @map("last_sync_at")
+  autoSyncEnabled Boolean   @default(false) @map("auto_sync_enabled")
+  syncIntervalMin Int       @default(60) @map("sync_interval_min")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  syncLogs IntegrationSyncLog[]
+
+  @@unique([provider])
+  @@map("integrations")
+}
+
+model IntegrationSyncLog {
+  id               String      @id @default(cuid())
+  integrationId    String      @map("integration_id")
+  integration      Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+  triggerType      String      @map("trigger_type") // MANUAL | SCHEDULED | WEBHOOK
+  status           String      // SUCCESS | PARTIAL | FAILED
+  recordsFetched   Int         @default(0) @map("records_fetched")
+  recordsCreated   Int         @default(0) @map("records_created")
+  recordsUpdated   Int         @default(0) @map("records_updated")
+  recordsFailed    Int         @default(0) @map("records_failed")
+  errorMessage     String?     @map("error_message")
+  detailsJson      String?     @map("details_json")
+  startedAt        DateTime    @default(now()) @map("started_at")
+  completedAt      DateTime?   @map("completed_at")
+
+  @@index([integrationId, startedAt])
+  @@map("integration_sync_logs")
+}
+
+model Survey {
+  id                    String    @id @default(cuid())
+  name                  String
+  description           String?
+  internalRef           String?   @map("internal_ref")
+  category              String    @default("Customer Support")
+  introMessage          String?   @map("intro_message")
+  thankYouMessage       String    @default("Thank you for your feedback! Your response has been recorded.") @map("thank_you_message")
+  status                String    @default("DRAFT") // DRAFT | PUBLISHED | ARCHIVED
+  isActive              Boolean   @default(true) @map("is_active")
+  allowDuplicateSubmit  Boolean   @default(false) @map("allow_duplicate_submit")
+  expiresAt             DateTime? @map("expires_at")
+  createdById           String?   @map("created_by_id")
+  createdBy             User?     @relation("SurveyCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  questions       SurveyQuestion[]
+  campaigns       Campaign[]
+  surveyResponses SurveyResponse[]
+  automationRules AutomationRule[]
+
+  @@index([status, isActive])
+  @@map("surveys")
+}
+
+model SurveyQuestion {
+  id           String   @id @default(cuid())
+  surveyId     String   @map("survey_id")
+  survey       Survey   @relation(fields: [surveyId], references: [id], onDelete: Cascade)
+  orderIndex   Int      @map("order_index")
+  type         String   // RATING_1_5 | YES_NO | MULTIPLE_CHOICE | SINGLE_CHOICE | SHORT_TEXT | LONG_TEXT
+  prompt       String
+  optionsJson  String?  @map("options_json") // JSON array of strings for choice questions
+  isRequired   Boolean  @default(true) @map("is_required")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  answers ResponseAnswer[]
+
+  @@index([surveyId, orderIndex])
+  @@map("survey_questions")
+}
+
+model Campaign {
+  id             String    @id @default(cuid())
+  name           String
+  surveyId       String    @map("survey_id")
+  survey         Survey    @relation(fields: [surveyId], references: [id], onDelete: Cascade)
+  triggerType    String    @default("MONDAY_EVENT") @map("trigger_type") // MONDAY_EVENT | SCHEDULED | MANUAL
+  recipientGroup String?   @map("recipient_group")
+  smsTemplate    String    @map("sms_template")
+  status         String    @default("DRAFT") // DRAFT | SCHEDULED | PROCESSING | SENT | PARTIALLY_DELIVERED | COMPLETED | FAILED | CANCELLED
+  scheduledAt    DateTime? @map("scheduled_at")
+  timezone       String    @default("UTC")
+  sentAt         DateTime? @map("sent_at")
+  createdById    String?   @map("created_by_id")
+  createdBy      User?     @relation("CampaignCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  recipients      CampaignRecipient[]
+  smsMessages     SmsMessage[]
+  surveyResponses SurveyResponse[]
+  smsSessions     SmsSurveySession[]
+
+  @@index([status, scheduledAt])
+  @@index([surveyId])
+  @@map("campaigns")
+}
+
+model CampaignRecipient {
+  id          String    @id @default(cuid())
+  campaignId  String    @map("campaign_id")
+  campaign    Campaign  @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  contactId   String    @map("contact_id")
+  contact     Contact   @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  token       String    @unique
+  status      String    @default("PENDING") // PENDING | SENT | DELIVERED | FAILED | RESPONDED | OPTED_OUT | SKIPPED
+  sentAt      DateTime? @map("sent_at")
+  respondedAt DateTime? @map("responded_at")
+  errorReason String?   @map("error_reason")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@unique([campaignId, contactId])
+  @@index([campaignId, status])
+  @@map("campaign_recipients")
+}
+
+model SmsMessage {
+  id                String    @id @default(cuid())
+  campaignId        String?   @map("campaign_id")
+  campaign          Campaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  contactId         String    @map("contact_id")
+  contact           Contact   @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  direction         String    @default("OUTBOUND") // OUTBOUND | INBOUND
+  provider          String    // TWILIO | VONAGE | PLIVO | SANDBOX
+  providerMessageId String?   @unique @map("provider_message_id")
+  toNumber          String    @map("to_number")
+  fromNumber        String    @map("from_number")
+  body              String
+  status            String    @default("QUEUED") // QUEUED | SENT | DELIVERED | FAILED | RECEIVED
+  errorCode         String?   @map("error_code")
+  errorMessage      String?   @map("error_message")
+  idempotencyKey    String?   @unique @map("idempotency_key")
+  sentAt            DateTime? @map("sent_at")
+  deliveredAt       DateTime? @map("delivered_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  @@index([campaignId, status])
+  @@index([contactId, createdAt])
+  @@map("sms_messages")
+}
+
+model SmsSurveySession {
+  id                   String    @id @default(cuid())
+  contactId            String    @map("contact_id")
+  contact              Contact   @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  campaignId           String    @map("campaign_id")
+  campaign             Campaign  @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  surveyId             String    @map("survey_id")
+  currentQuestionIndex Int       @default(0) @map("current_question_index")
+  answersJson          String    @default("[]") @map("answers_json")
+  status               String    @default("ACTIVE") // ACTIVE | COMPLETED | EXPIRED | OPTED_OUT
+  expiresAt            DateTime? @map("expires_at")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  @@index([contactId, status])
+  @@map("sms_survey_sessions")
+}
+
+model SurveyResponse {
+  id             String    @id @default(cuid())
+  surveyId       String    @map("survey_id")
+  survey         Survey    @relation(fields: [surveyId], references: [id], onDelete: Cascade)
+  campaignId     String?   @map("campaign_id")
+  campaign       Campaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  contactId      String    @map("contact_id")
+  contact        Contact   @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  channel        String    @default("SMS_REPLY") // SMS_REPLY | WEB_LINK
+  overallRating  Float?    @map("overall_rating")
+  isNegative     Boolean   @default(false) @map("is_negative")
+  feedbackStatus String    @default("NEW") @map("feedback_status") // NEW | UNDER_REVIEW | IN_PROGRESS | RESOLVED | ARCHIVED
+  submittedAt    DateTime  @default(now()) @map("submitted_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  answers   ResponseAnswer[]
+  followups FeedbackFollowup[]
+
+  @@index([surveyId, submittedAt])
+  @@index([campaignId])
+  @@index([feedbackStatus, isNegative])
+  @@map("survey_responses")
+}
+
+model ResponseAnswer {
+  id           String         @id @default(cuid())
+  responseId   String         @map("response_id")
+  response     SurveyResponse @relation(fields: [responseId], references: [id], onDelete: Cascade)
+  questionId   String         @map("question_id")
+  question     SurveyQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  answerText   String?        @map("answer_text")
+  numericValue Float?         @map("numeric_value")
+  createdAt    DateTime       @default(now()) @map("created_at")
+
+  @@index([responseId])
+  @@index([questionId])
+  @@map("response_answers")
+}
+
+model AutomationRule {
+  id            String    @id @default(cuid())
+  name          String
+  description   String?
+  triggerType   String    @map("trigger_type") // MONDAY_ITEM_CREATED | MONDAY_STATUS_CHANGED | MONDAY_SYNC | NEGATIVE_FEEDBACK
+  conditionJson String    @default("{}") @map("condition_json")
+  actionType    String    @map("action_type") // SEND_SURVEY_SMS | NOTIFY_MANAGER | SYNC_MONDAY
+  surveyId      String?   @map("survey_id")
+  survey        Survey?   @relation(fields: [surveyId], references: [id], onDelete: SetNull)
+  smsTemplate   String?   @map("sms_template")
+  isEnabled     Boolean   @default(true) @map("is_enabled")
+  lastRunAt     DateTime? @map("last_run_at")
+  runCount      Int       @default(0) @map("run_count")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  @@index([triggerType, isEnabled])
+  @@map("automation_rules")
+}
+
+model FeedbackFollowup {
+  id           String         @id @default(cuid())
+  responseId   String         @map("response_id")
+  response     SurveyResponse @relation(fields: [responseId], references: [id], onDelete: Cascade)
+  assignedToId String?        @map("assigned_to_id")
+  assignedTo   User?          @relation("FollowupAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  authorId     String?        @map("author_id")
+  author       User?          @relation("FollowupAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  note         String
+  status       String         @default("OPEN") // OPEN | IN_PROGRESS | RESOLVED
+  createdAt    DateTime       @default(now()) @map("created_at")
+  updatedAt    DateTime       @updatedAt @map("updated_at")
+
+  @@index([responseId])
+  @@index([assignedToId])
+  @@map("feedback_followups")
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String?  @map("user_id")
+  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String   // NEGATIVE_FEEDBACK | SYNC_ERROR | SMS_FAILED | CAMPAIGN_COMPLETED
+  title     String
+  message   String
+  linkUrl   String?  @map("link_url")
+  isRead    Boolean  @default(false) @map("is_read")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?  @map("user_id")
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String?  @map("entity_id")
+  details    String?
+  ipAddress  String?  @map("ip_address")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([entityType, createdAt])
+  @@map("audit_logs")
+}
+
+model AppSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("app_settings")
+}
