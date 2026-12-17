@@ -1,39 +1,21 @@
-import fs from 'node:fs';
-import path from 'node:path';
+import { createApp } from '../server/dist/app.js';
+import { prisma } from '../server/dist/db/client.js';
+import { seedDatabase } from '../server/dist/db/seed.js';
 
-// On Vercel serverless, the bundle directory is read-only; copy SQLite DB to /tmp if no Postgres URL is set
-if (process.env.VERCEL && (!process.env.DATABASE_URL || process.env.DATABASE_URL.startsWith('file:'))) {
-  const tmpDb = '/tmp/feedbackflow.db';
-  if (!fs.existsSync(tmpDb)) {
-    const bundledDb = path.resolve(process.cwd(), 'server/prisma/dev.db');
-    if (fs.existsSync(bundledDb)) {
-      fs.copyFileSync(bundledDb, tmpDb);
-    }
-  }
-  process.env.DATABASE_URL = `file:${tmpDb}`;
-}
-
-let appPromise: Promise<any> | null = null;
-
-async function getApp() {
-  if (!appPromise) {
-    appPromise = (async () => {
-      const [{ createApp }, { prisma }, { seedDatabase }] = await Promise.all([
-        import('../server/dist/app.js'),
-        import('../server/dist/db/client.js'),
-        import('../server/dist/db/seed.js'),
-      ]);
-      const count = await prisma.user.count().catch(() => 0);
-      if (count === 0) {
-        await seedDatabase().catch((err: any) => console.error('Seed error:', err));
-      }
-      return createApp();
-    })();
-  }
-  return appPromise;
-}
+const app = createApp();
+let seeded = false;
 
 export default async function handler(req: any, res: any) {
-  const app = await getApp();
+  if (!seeded) {
+    try {
+      const count = await prisma.user.count();
+      if (count === 0) {
+        await seedDatabase();
+      }
+      seeded = true;
+    } catch (err) {
+      console.error('Vercel cold-start seed check failed:', err);
+    }
+  }
   return app(req, res);
 }
