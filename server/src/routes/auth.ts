@@ -12,47 +12,51 @@ const loginSchema = z.object({
   password: z.string().min(6),
 });
 
-authRouter.post('/login', async (req, res) => {
-  const parsed = loginSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid email or password format' });
-    return;
+authRouter.post('/login', async (req, res, next) => {
+  try {
+    const parsed = loginSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid email or password format' });
+      return;
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { email: parsed.data.email.toLowerCase() },
+    });
+
+    if (!user || !user.isActive) {
+      res.status(401).json({ error: 'Invalid credentials' });
+      return;
+    }
+
+    const valid = await bcrypt.compare(parsed.data.password, user.passwordHash);
+    if (!valid) {
+      res.status(401).json({ error: 'Invalid credentials' });
+      return;
+    }
+
+    const authUser = {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role as 'ADMIN' | 'MANAGER' | 'SUPPORT_STAFF',
+      teamId: user.teamId,
+    };
+
+    const token = signToken(authUser);
+
+    await recordAuditLog({
+      userId: user.id,
+      action: 'USER_LOGIN',
+      entityType: 'USER',
+      entityId: user.id,
+      ipAddress: req.ip,
+    });
+
+    res.json({ token, user: authUser });
+  } catch (err) {
+    next(err);
   }
-
-  const user = await prisma.user.findUnique({
-    where: { email: parsed.data.email.toLowerCase() },
-  });
-
-  if (!user || !user.isActive) {
-    res.status(401).json({ error: 'Invalid credentials' });
-    return;
-  }
-
-  const valid = await bcrypt.compare(parsed.data.password, user.passwordHash);
-  if (!valid) {
-    res.status(401).json({ error: 'Invalid credentials' });
-    return;
-  }
-
-  const authUser = {
-    id: user.id,
-    email: user.email,
-    name: user.name,
-    role: user.role as 'ADMIN' | 'MANAGER' | 'SUPPORT_STAFF',
-    teamId: user.teamId,
-  };
-
-  const token = signToken(authUser);
-
-  await recordAuditLog({
-    userId: user.id,
-    action: 'USER_LOGIN',
-    entityType: 'USER',
-    entityId: user.id,
-    ipAddress: req.ip,
-  });
-
-  res.json({ token, user: authUser });
 });
 
 authRouter.get('/me', authenticate, async (req, res) => {
