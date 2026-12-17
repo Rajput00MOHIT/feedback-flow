@@ -2,6 +2,7 @@
   "name": "feedbackflow",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "description": "FeedbackFlow — SMS Feedback & Automation Platform",
   "scripts": {
     "dev:server": "npm --prefix server run dev",
